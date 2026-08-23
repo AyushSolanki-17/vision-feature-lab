@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Project-specific ignores (root-anchored so package source under src/ is not ignored)
+/data/
+/datasets/
+/raw_data/
+/checkpoints/
+/artifacts/
+/outputs/
+*.tar.gz
+*.tar
+*.zip
+*.h5
+*.pt
+*.pth
+*.safetensors
