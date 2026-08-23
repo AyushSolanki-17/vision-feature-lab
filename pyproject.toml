@@ -14,6 +14,7 @@ authors = [
 ]
 dependencies = [
     "pyyaml>=6.0",
+    "numpy>=1.24",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +25,7 @@ dev = [
 
 [project.scripts]
 dataset-recon = "vision_feature_lab.data.reconnaissance.runner:main"
+representation-recon = "vision_feature_lab.models.runner:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -32,3 +34,16 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+exclude = ["__pycache__", ".venv", ".git", "reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

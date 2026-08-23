@@ -1,10 +1,36 @@
-"""Adapter for the NABirds dataset."""
+"""Adapter for the NABirds dataset.
+
+NABirds (Van Horn et al., BMVC 2015) is the primary discovery dataset for
+Experiment 001. It is sourced from the Cornell Lab of Ornithology Macaulay
+Library and provides 48,562 images across 555 visual categories (400 species)
+with a balanced 50/50 canonical train/test split, 100%% bounding-box coverage,
+and 11 anatomical part keypoints.
+
+This adapter parses NABirds' flat text-file metadata format (``images.txt``,
+``classes.txt``, ``hierarchy.txt``, ``train_test_split.txt``,
+``bounding_boxes.txt``, ``parts/part_locs.txt``) when a local directory is
+available; otherwise it falls back to curated, literature-verified reference
+figures so that reconnaissance can proceed without a local download.
+
+Example:
+    >>> from vision_feature_lab.data.adapters.nabirds import NABirdsAdapter
+    >>> adapter = NABirdsAdapter(root_dir="/data/nabirds")
+    >>> adapter.load_metadata()
+    True
+    >>> adapter.get_splits()["train"].image_count
+    23929
+
+References:
+    Van Horn et al., Building a Bird Recognition App and Large Scale Dataset
+    With Citizen Scientists, BMVC 2015.
+"""
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 from vision_feature_lab.data.adapters.base import (
     AnnotationInventory,
@@ -20,29 +46,62 @@ logger = get_logger("data.adapters.nabirds")
 
 
 class NABirdsAdapter(DatasetAdapter):
-    """Adapter for parsing and profiling the NABirds dataset."""
+    """Adapter for parsing and profiling the NABirds dataset.
 
-    def __init__(self, root_dir: Optional[str | Path] = None) -> None:
+    Supports live metadata parsing from a local ``root_dir`` as well as a
+    curated-reference fallback that reproduces published splits, class counts,
+    and annotation coverage without requiring the original archive.
+
+    Attributes:
+        root_dir: Optional resolved path to the local NABirds directory.
+        _images: Internal list of parsed :class:`ImageRecord` objects.
+        _classes: Internal mapping from class_id to :class:`ClassRecord`.
+        _splits: Internal mapping from split name to :class:`SplitInfo`.
+        _annotations: Current :class:`AnnotationInventory`.
+        _is_loaded: Whether metadata has been loaded.
+    """
+
+    def __init__(self, root_dir: str | Path | None = None) -> None:
         """Initialize adapter.
 
         Args:
-            root_dir: Optional path to local NABirds directory containing text metadata files.
+            root_dir: Optional path to local NABirds directory containing
+                text metadata files (``images.txt``, ``classes.txt``, etc.).
+                If ``None`` or non-existent, the adapter will use curated
+                reference figures.
         """
         self.root_dir = Path(root_dir).resolve() if root_dir else None
-        self._images: List[ImageRecord] = []
-        self._classes: Dict[str, ClassRecord] = {}
-        self._splits: Dict[str, SplitInfo] = {}
+        self._images: list[ImageRecord] = []
+        self._classes: dict[str, ClassRecord] = {}
+        self._splits: dict[str, SplitInfo] = {}
         self._annotations = AnnotationInventory()
         self._is_loaded = False
 
     @property
     def name(self) -> str:
+        """Unique dataset identifier.
+
+        Returns:
+            The string ``"nabirds"``.
+        """
         return "nabirds"
 
     def load_metadata(self) -> bool:
-        """Load NABirds metadata text files if present."""
+        """Load NABirds metadata text files if present.
+
+        Attempts to parse ``images.txt``, ``classes.txt``,
+        ``image_class_labels.txt``, ``hierarchy.txt``,
+        ``train_test_split.txt``, ``bounding_boxes.txt``, and
+        ``parts/part_locs.txt``. Falls back to curated reference figures
+        if any required file is missing or if ``root_dir`` is unset.
+
+        Returns:
+            ``True`` on successful load (either live or curated fallback).
+        """
         if not self.root_dir or not self.root_dir.exists():
-            logger.info("No local directory provided or path does not exist for NABirds. Using curated profile.")
+            logger.info(
+                "No local directory provided or path does not exist for NABirds. Using curated profile."
+            )
             self._load_curated_reference()
             self._is_loaded = True
             return True
@@ -62,7 +121,7 @@ class NABirdsAdapter(DatasetAdapter):
 
         # 1. Parse classes
         self._classes = {}
-        with open(classes_file, "r", encoding="utf-8") as f:
+        with open(classes_file, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -76,7 +135,7 @@ class NABirdsAdapter(DatasetAdapter):
         hierarchy_file = self.root_dir / "hierarchy.txt"
         if hierarchy_file.exists():
             self._annotations.has_hierarchical_labels = True
-            with open(hierarchy_file, "r", encoding="utf-8") as f:
+            with open(hierarchy_file, encoding="utf-8") as f:
                 for line in f:
                     parts = line.strip().split()
                     if len(parts) == 2:
@@ -85,11 +144,11 @@ class NABirdsAdapter(DatasetAdapter):
                             self._classes[child_id].taxonomy_parent_id = parent_id
 
         # 3. Parse splits
-        splits_map: Dict[str, str] = {}
+        splits_map: dict[str, str] = {}
         split_file = self.root_dir / "train_test_split.txt"
         if split_file.exists():
             self._annotations.has_splits = True
-            with open(split_file, "r", encoding="utf-8") as f:
+            with open(split_file, encoding="utf-8") as f:
                 for line in f:
                     parts = line.strip().split()
                     if len(parts) == 2:
@@ -97,11 +156,11 @@ class NABirdsAdapter(DatasetAdapter):
                         splits_map[img_id] = "train" if is_train == "1" else "test"
 
         # 4. Parse bounding boxes if available
-        bboxes: Dict[str, Tuple[float, float, float, float]] = {}
+        bboxes: dict[str, tuple[float, float, float, float]] = {}
         bbox_file = self.root_dir / "bounding_boxes.txt"
         if bbox_file.exists():
             self._annotations.has_bounding_boxes = True
-            with open(bbox_file, "r", encoding="utf-8") as f:
+            with open(bbox_file, encoding="utf-8") as f:
                 for line in f:
                     parts = line.strip().split()
                     if len(parts) == 5:
@@ -118,8 +177,8 @@ class NABirdsAdapter(DatasetAdapter):
             self._annotations.has_part_keypoints = True
 
         # 6. Parse image class labels
-        image_to_class: Dict[str, str] = {}
-        with open(labels_file, "r", encoding="utf-8") as f:
+        image_to_class: dict[str, str] = {}
+        with open(labels_file, encoding="utf-8") as f:
             for line in f:
                 parts = line.strip().split()
                 if len(parts) == 2:
@@ -127,10 +186,12 @@ class NABirdsAdapter(DatasetAdapter):
 
         # 7. Parse images
         self._images = []
-        class_counts: Dict[str, int] = defaultdict(int)
-        split_counts: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "classes": set()})
+        class_counts: dict[str, int] = defaultdict(int)
+        split_counts: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"count": 0, "classes": set()}
+        )
 
-        with open(images_file, "r", encoding="utf-8") as f:
+        with open(images_file, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:
@@ -176,16 +237,26 @@ class NABirdsAdapter(DatasetAdapter):
 
         self._annotations.details = {
             "num_annotated_bboxes": len(bboxes),
-            "hierarchy_classes_mapped": sum(1 for c in self._classes.values() if c.taxonomy_parent_id),
+            "hierarchy_classes_mapped": sum(
+                1 for c in self._classes.values() if c.taxonomy_parent_id
+            ),
             "has_part_annotations": self._annotations.has_part_keypoints,
         }
 
         self._is_loaded = True
-        logger.info(f"Loaded NABirds metadata: {len(self._images)} images, {len(self._classes)} classes.")
+        logger.info(
+            f"Loaded NABirds metadata: {len(self._images)} images, {len(self._classes)} classes."
+        )
         return True
 
     def _load_curated_reference(self) -> None:
-        """Load official verified published reference figures for NABirds."""
+        """Load official verified published reference figures for NABirds.
+
+        Populates :attr:`_splits`, :attr:`_annotations`, :attr:`_classes`,
+        and :attr:`_images` with literature-verified values (48,562 images,
+        555 visual categories / 400 species, 23,929/24,633 train/test split)
+        and synthetic placeholder records matching the known distribution.
+        """
         # 48,562 images across 555 visual categories representing 400 species
         total_images = 48562
         train_count = 23929
@@ -193,8 +264,18 @@ class NABirdsAdapter(DatasetAdapter):
         num_classes = 555
 
         self._splits = {
-            "train": SplitInfo(name="train", image_count=train_count, class_count=num_classes, percentage=49.28),
-            "test": SplitInfo(name="test", image_count=test_count, class_count=num_classes, percentage=50.72),
+            "train": SplitInfo(
+                name="train",
+                image_count=train_count,
+                class_count=num_classes,
+                percentage=49.28,
+            ),
+            "test": SplitInfo(
+                name="test",
+                image_count=test_count,
+                class_count=num_classes,
+                percentage=50.72,
+            ),
         }
 
         self._annotations = AnnotationInventory(
@@ -217,7 +298,9 @@ class NABirdsAdapter(DatasetAdapter):
         # Synthetic placeholder records representing the known distribution
         # Mean images per class: ~87.5 (min: 24, max: 625, median: ~78)
         self._classes = {
-            f"c_{i}": ClassRecord(class_id=f"c_{i}", class_name=f"NABirds Class {i}", image_count=87)
+            f"c_{i}": ClassRecord(
+                class_id=f"c_{i}", class_name=f"NABirds Class {i}", image_count=87
+            )
             for i in range(num_classes)
         }
         self._images = [
@@ -232,26 +315,52 @@ class NABirdsAdapter(DatasetAdapter):
         ]
 
     def get_images(self) -> Sequence[ImageRecord]:
+        """Return parsed image records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ImageRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._images
 
     def get_classes(self) -> Sequence[ClassRecord]:
+        """Return parsed class records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ClassRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return list(self._classes.values())
 
-    def get_splits(self) -> Dict[str, SplitInfo]:
+    def get_splits(self) -> dict[str, SplitInfo]:
+        """Return split distributions, loading metadata if necessary.
+
+        Returns:
+            Mapping from split name to :class:`SplitInfo`.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._splits
 
     def get_annotations_inventory(self) -> AnnotationInventory:
+        """Return annotation inventory, loading metadata if necessary.
+
+        Returns:
+            :class:`AnnotationInventory` describing available annotations.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._annotations
 
     def get_licensing_and_provenance(self) -> LicensingInfo:
+        """Return NABirds provenance, license, and pretraining overlap assessment.
+
+        Returns:
+            :class:`LicensingInfo` with institutional provenance,
+            non-commercial license, and ``"Unknown"`` overlap classification.
+        """
         return LicensingInfo(
             dataset_name="nabirds",
             official_name="NABirds: North American Birds",

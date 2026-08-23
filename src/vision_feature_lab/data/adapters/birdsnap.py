@@ -1,11 +1,35 @@
-"""Adapter for the Birdsnap dataset."""
+"""Adapter for the Birdsnap dataset.
+
+Birdsnap (Berg et al., CVPR 2014) is designated as the cross-dataset
+generalization benchmark for Experiment 001. It contains ~49,829 images across
+500 North American bird species (~100 images/species) with 17 part keypoints
+and bounding boxes. The original distribution was via Flickr URLs and has
+suffered severe link rot; the canonical test split is highly unbalanced (4.9%%).
+
+This adapter handles Birdsnap's TSV-style ``species.txt`` and ``images.txt``
+plus ``test_images.txt`` when a local directory is present, falling back to
+curated reference figures otherwise.
+
+Example:
+    >>> from vision_feature_lab.data.adapters.birdsnap import BirdsnapAdapter
+    >>> adapter = BirdsnapAdapter(root_dir="/data/birdsnap")
+    >>> adapter.load_metadata()
+    True
+    >>> adapter.get_splits()["test"].percentage
+    4.9
+
+References:
+    Berg et al., Birdsnap: Large-scale Fine-grained Visual Categorization of
+    Birds, CVPR 2014.
+"""
 
 from __future__ import annotations
 
 import csv
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any
 
 from vision_feature_lab.data.adapters.base import (
     AnnotationInventory,
@@ -21,29 +45,61 @@ logger = get_logger("data.adapters.birdsnap")
 
 
 class BirdsnapAdapter(DatasetAdapter):
-    """Adapter for parsing and profiling the Birdsnap dataset."""
+    """Adapter for parsing and profiling the Birdsnap dataset.
 
-    def __init__(self, root_dir: Optional[str | Path] = None) -> None:
+    Supports live metadata parsing from a local directory (``species.txt``,
+    ``images.txt``, ``test_images.txt``) and a curated-reference fallback
+    that reproduces published counts and splits.
+
+    Attributes:
+        root_dir: Optional resolved path to the local Birdsnap directory.
+        _images: Internal list of parsed :class:`ImageRecord` objects.
+        _classes: Internal mapping from species id to :class:`ClassRecord`.
+        _splits: Internal mapping from split name to :class:`SplitInfo`.
+        _annotations: Current :class:`AnnotationInventory`.
+        _is_loaded: Whether metadata has been loaded.
+    """
+
+    def __init__(self, root_dir: str | Path | None = None) -> None:
         """Initialize adapter.
 
         Args:
-            root_dir: Optional path to local Birdsnap directory containing metadata files.
+            root_dir: Optional path to local Birdsnap directory containing
+                ``species.txt``, ``images.txt``, and optionally
+                ``test_images.txt``. If ``None`` or missing, curated
+                reference figures are used.
         """
         self.root_dir = Path(root_dir).resolve() if root_dir else None
-        self._images: List[ImageRecord] = []
-        self._classes: Dict[str, ClassRecord] = {}
-        self._splits: Dict[str, SplitInfo] = {}
+        self._images: list[ImageRecord] = []
+        self._classes: dict[str, ClassRecord] = {}
+        self._splits: dict[str, SplitInfo] = {}
         self._annotations = AnnotationInventory()
         self._is_loaded = False
 
     @property
     def name(self) -> str:
+        """Unique dataset identifier.
+
+        Returns:
+            The string ``"birdsnap"``.
+        """
         return "birdsnap"
 
     def load_metadata(self) -> bool:
-        """Load Birdsnap metadata files if present."""
+        """Load Birdsnap metadata files if present.
+
+        Parses ``species.txt`` (tab-delimited), ``test_images.txt``, and
+        ``images.txt`` (tab-delimited with bounding boxes and 17 part
+        keypoints). Falls back to curated reference figures if required files
+        are missing.
+
+        Returns:
+            ``True`` on successful load (live or curated fallback).
+        """
         if not self.root_dir or not self.root_dir.exists():
-            logger.info("No local directory provided or path does not exist for Birdsnap. Using curated profile.")
+            logger.info(
+                "No local directory provided or path does not exist for Birdsnap. Using curated profile."
+            )
             self._load_curated_reference()
             self._is_loaded = True
             return True
@@ -62,7 +118,7 @@ class BirdsnapAdapter(DatasetAdapter):
 
         # 1. Parse species.txt (tab-delimited)
         self._classes = {}
-        with open(species_file, "r", encoding="utf-8") as f:
+        with open(species_file, encoding="utf-8") as f:
             reader = csv.DictReader(f, delimiter="\t")
             for row in reader:
                 sid = row.get("id") or row.get("species_id", "")
@@ -79,7 +135,7 @@ class BirdsnapAdapter(DatasetAdapter):
         test_paths: set[str] = set()
         if test_file.exists():
             self._annotations.has_splits = True
-            with open(test_file, "r", encoding="utf-8") as f:
+            with open(test_file, encoding="utf-8") as f:
                 for line in f:
                     p = line.strip()
                     if p and not p.startswith("path"):
@@ -87,12 +143,14 @@ class BirdsnapAdapter(DatasetAdapter):
 
         # 3. Parse images.txt
         self._images = []
-        class_counts: Dict[str, int] = defaultdict(int)
-        split_counts: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"count": 0, "classes": set()})
+        class_counts: dict[str, int] = defaultdict(int)
+        split_counts: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"count": 0, "classes": set()}
+        )
         has_bb = False
         has_parts = False
 
-        with open(images_file, "r", encoding="utf-8") as f:
+        with open(images_file, encoding="utf-8") as f:
             reader = csv.DictReader(f, delimiter="\t")
             for i, row in enumerate(reader):
                 path = row.get("path", f"image_{i}.jpg")
@@ -129,7 +187,10 @@ class BirdsnapAdapter(DatasetAdapter):
                     split=split,
                     bounding_box=bbox,
                     part_annotations=parts_dict if parts_dict else None,
-                    extra_metadata={"url": row.get("url", ""), "md5": row.get("md5", "")},
+                    extra_metadata={
+                        "url": row.get("url", ""),
+                        "md5": row.get("md5", ""),
+                    },
                 )
                 self._images.append(rec)
                 class_counts[sid] += 1
@@ -168,19 +229,36 @@ class BirdsnapAdapter(DatasetAdapter):
         )
 
         self._is_loaded = True
-        logger.info(f"Loaded Birdsnap metadata: {len(self._images)} images, {len(self._classes)} species.")
+        logger.info(
+            f"Loaded Birdsnap metadata: {len(self._images)} images, {len(self._classes)} species."
+        )
         return True
 
     def _load_curated_reference(self) -> None:
-        """Load official published reference figures for Birdsnap."""
+        """Load official published reference figures for Birdsnap.
+
+        Populates internal state with literature-verified values:
+        49,829 total images, 500 species, ~100 images/species,
+        2,443 test images (4.9%%), 17 part keypoints, 100%% bbox coverage.
+        """
         total_images = 49829
         test_count = 2443
         train_count = total_images - test_count
         num_classes = 500
 
         self._splits = {
-            "train": SplitInfo(name="train", image_count=train_count, class_count=num_classes, percentage=95.10),
-            "test": SplitInfo(name="test", image_count=test_count, class_count=num_classes, percentage=4.90),
+            "train": SplitInfo(
+                name="train",
+                image_count=train_count,
+                class_count=num_classes,
+                percentage=95.10,
+            ),
+            "test": SplitInfo(
+                name="test",
+                image_count=test_count,
+                class_count=num_classes,
+                percentage=4.90,
+            ),
         }
 
         self._annotations = AnnotationInventory(
@@ -200,7 +278,9 @@ class BirdsnapAdapter(DatasetAdapter):
         )
 
         self._classes = {
-            f"s_{i}": ClassRecord(class_id=f"s_{i}", class_name=f"Birdsnap Species {i}", image_count=100)
+            f"s_{i}": ClassRecord(
+                class_id=f"s_{i}", class_name=f"Birdsnap Species {i}", image_count=100
+            )
             for i in range(num_classes)
         }
         self._images = [
@@ -215,26 +295,53 @@ class BirdsnapAdapter(DatasetAdapter):
         ]
 
     def get_images(self) -> Sequence[ImageRecord]:
+        """Return parsed image records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ImageRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._images
 
     def get_classes(self) -> Sequence[ClassRecord]:
+        """Return parsed class records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ClassRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return list(self._classes.values())
 
-    def get_splits(self) -> Dict[str, SplitInfo]:
+    def get_splits(self) -> dict[str, SplitInfo]:
+        """Return split distributions, loading metadata if necessary.
+
+        Returns:
+            Mapping from split name to :class:`SplitInfo`.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._splits
 
     def get_annotations_inventory(self) -> AnnotationInventory:
+        """Return annotation inventory, loading metadata if necessary.
+
+        Returns:
+            :class:`AnnotationInventory` describing available annotations.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._annotations
 
     def get_licensing_and_provenance(self) -> LicensingInfo:
+        """Return Birdsnap provenance, license, and pretraining overlap assessment.
+
+        Returns:
+            :class:`LicensingInfo` with Flickr provenance,
+            heterogeneous CC licensing, and ``"Plausible"`` overlap
+            classification.
+        """
         return LicensingInfo(
             dataset_name="birdsnap",
             official_name="Birdsnap: Large-scale Fine-grained Visual Categorization of Birds",

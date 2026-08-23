@@ -1,11 +1,35 @@
-"""Adapter for iNaturalist 2021 and its candidate taxonomic subsets."""
+"""Adapter for iNaturalist 2021 and its candidate taxonomic subsets.
+
+iNaturalist 2021 (Van Horn et al., CVPR 2021) comprises ~2.7M images across
+10,000 species. It is far too large to use wholesale; Experiment 001 reserves
+it for future scale/domain-generalization work. When used, it must be via a
+documented reproducible subset — canonically the ``Aves`` class within
+``train_mini`` (1,486 species × 50 images = 74,300 images).
+
+This adapter parses COCO-formatted JSON annotations (categories, images,
+annotations, licenses) and can filter by taxonomic class and per-species caps.
+When no JSON is available it falls back to curated reference figures.
+
+Example:
+    >>> from vision_feature_lab.data.adapters.inat2021 import INaturalistAdapter
+    >>> adapter = INaturalistAdapter(json_file=None, taxon_filter_class="Aves")
+    >>> adapter.load_metadata()
+    True
+    >>> "train_mini_aves" in adapter.get_splits()
+    True
+
+References:
+    Van Horn et al., Benchmarking Representation Learning for Natural World
+    Image Collections, CVPR 2021.
+"""
 
 from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set
+from typing import Any
 
 from vision_feature_lab.data.adapters.base import (
     AnnotationInventory,
@@ -21,21 +45,43 @@ logger = get_logger("data.adapters.inat2021")
 
 
 class INaturalistAdapter(DatasetAdapter):
-    """Adapter for parsing, profiling, and subsetting iNaturalist 2021."""
+    """Adapter for parsing, profiling, and subsetting iNaturalist 2021.
+
+    Supports both full-dataset and taxonomically filtered views (e.g.
+    ``Aves``) and enforces per-species image caps for bounded experimental
+    subsets.
+
+    Attributes:
+        json_file: Optional resolved path to a COCO-formatted JSON file.
+        taxon_filter_class: Taxonomic class filter (e.g. ``"Aves"``); ``None``
+            disables filtering.
+        max_species: Optional cap on number of species included.
+        images_per_species: Optional cap on images retained per species.
+        _images: Internal list of parsed :class:`ImageRecord` objects.
+        _classes: Internal mapping from category id to :class:`ClassRecord`.
+        _splits: Internal mapping from split name to :class:`SplitInfo`.
+        _annotations: Current :class:`AnnotationInventory`.
+        _licenses: Mapping from license id to license metadata dict.
+        _is_loaded: Whether metadata has been loaded.
+    """
 
     def __init__(
         self,
-        json_file: Optional[str | Path] = None,
-        taxon_filter_class: Optional[str] = "Aves",
-        max_species: Optional[int] = None,
-        images_per_species: Optional[int] = None,
+        json_file: str | Path | None = None,
+        taxon_filter_class: str | None = "Aves",
+        max_species: int | None = None,
+        images_per_species: int | None = None,
     ) -> None:
         """Initialize adapter.
 
         Args:
-            json_file: Optional path to COCO-formatted JSON annotation file (e.g. train_mini.json).
-            taxon_filter_class: Taxonomic class to filter (e.g. "Aves" for birds). If None, no filter.
-            max_species: Optional cap on number of species.
+            json_file: Optional path to COCO-formatted JSON annotation file
+                (e.g. ``train_mini.json``). If ``None`` or missing, curated
+                reference figures are used.
+            taxon_filter_class: Taxonomic class to filter (e.g. ``"Aves"``
+                for birds). If ``None``, no filtering is applied.
+            max_species: Optional cap on number of species retained after
+                filtering. Applied deterministically in id order.
             images_per_species: Optional cap on number of images per species.
         """
         self.json_file = Path(json_file).resolve() if json_file else None
@@ -43,36 +89,53 @@ class INaturalistAdapter(DatasetAdapter):
         self.max_species = max_species
         self.images_per_species = images_per_species
 
-        self._images: List[ImageRecord] = []
-        self._classes: Dict[str, ClassRecord] = {}
-        self._splits: Dict[str, SplitInfo] = {}
+        self._images: list[ImageRecord] = []
+        self._classes: dict[str, ClassRecord] = {}
+        self._splits: dict[str, SplitInfo] = {}
         self._annotations = AnnotationInventory()
-        self._licenses: Dict[int, Dict[str, Any]] = {}
+        self._licenses: dict[int, dict[str, Any]] = {}
         self._is_loaded = False
 
     @property
     def name(self) -> str:
+        """Unique dataset identifier including filter.
+
+        Returns:
+            ``"inat2021_aves"`` when filtered, ``"inat2021_full"`` otherwise.
+        """
         if self.taxon_filter_class:
             return f"inat2021_{self.taxon_filter_class.lower()}"
         return "inat2021_full"
 
     def load_metadata(self) -> bool:
-        """Load iNaturalist COCO JSON annotations if present."""
+        """Load iNaturalist COCO JSON annotations if present.
+
+        Parses ``categories``, ``images``, ``annotations``, and ``licenses``
+        entries, applying taxonomic filtering and per-species caps. Falls
+        back to curated reference if ``json_file`` is unset or missing.
+
+        Returns:
+            ``True`` on successful load (live or curated fallback).
+        """
         if not self.json_file or not self.json_file.exists():
-            logger.info("No local JSON annotation file found for iNaturalist 2021. Using curated candidate profile.")
+            logger.info(
+                "No local JSON annotation file found for iNaturalist 2021. Using curated candidate profile."
+            )
             self._load_curated_reference()
             self._is_loaded = True
             return True
 
-        logger.info(f"Parsing iNaturalist JSON: {self.json_file} (filter: class={self.taxon_filter_class})")
-        with open(self.json_file, "r", encoding="utf-8") as f:
+        logger.info(
+            f"Parsing iNaturalist JSON: {self.json_file} (filter: class={self.taxon_filter_class})"
+        )
+        with open(self.json_file, encoding="utf-8") as f:
             data = json.load(f)
 
         # 1. Parse licenses
         self._licenses = {lic.get("id", 0): lic for lic in data.get("licenses", [])}
 
         # 2. Parse categories
-        matching_cat_ids: Set[int | str] = set()
+        matching_cat_ids: set[int | str] = set()
         self._classes = {}
         raw_cats = data.get("categories", [])
 
@@ -102,7 +165,7 @@ class INaturalistAdapter(DatasetAdapter):
                 break
 
         # 3. Parse annotations to map image_id -> category_id
-        img_to_cat: Dict[int | str, str] = {}
+        img_to_cat: dict[int | str, str] = {}
         for ann in data.get("annotations", []):
             cat_id = ann.get("category_id")
             if cat_id in matching_cat_ids or str(cat_id) in self._classes:
@@ -110,7 +173,7 @@ class INaturalistAdapter(DatasetAdapter):
 
         # 4. Parse images
         self._images = []
-        class_counts: Dict[str, int] = defaultdict(int)
+        class_counts: dict[str, int] = defaultdict(int)
         has_geo = False
         has_dates = False
 
@@ -137,7 +200,11 @@ class INaturalistAdapter(DatasetAdapter):
                 file_name=img.get("file_name", f"{img_id}.jpg"),
                 class_id=cid,
                 class_name=cname,
-                split="train_mini" if "train_mini" in str(self.json_file) else "val" if "val" in str(self.json_file) else "train",
+                split="train_mini"
+                if "train_mini" in str(self.json_file)
+                else "val"
+                if "val" in str(self.json_file)
+                else "train",
                 width=img.get("width"),
                 height=img.get("height"),
                 license=lic_name,
@@ -155,7 +222,13 @@ class INaturalistAdapter(DatasetAdapter):
             if cid in self._classes:
                 self._classes[cid].image_count = count
 
-        split_name = "train_mini" if "train_mini" in str(self.json_file) else "val" if "val" in str(self.json_file) else "dataset"
+        split_name = (
+            "train_mini"
+            if "train_mini" in str(self.json_file)
+            else "val"
+            if "val" in str(self.json_file)
+            else "dataset"
+        )
         self._splits = {
             split_name: SplitInfo(
                 name=split_name,
@@ -174,7 +247,15 @@ class INaturalistAdapter(DatasetAdapter):
             has_timestamps=has_dates,
             has_photographer_metadata=True,
             details={
-                "taxonomic_ranks_available": ["kingdom", "phylum", "class", "order", "family", "genus", "specific_epithet"],
+                "taxonomic_ranks_available": [
+                    "kingdom",
+                    "phylum",
+                    "class",
+                    "order",
+                    "family",
+                    "genus",
+                    "specific_epithet",
+                ],
                 "total_species_in_subset": len(self._classes),
                 "total_images_in_subset": len(self._images),
                 "licenses_present": list({rec.license for rec in self._images if rec.license}),
@@ -188,7 +269,11 @@ class INaturalistAdapter(DatasetAdapter):
         return True
 
     def _load_curated_reference(self) -> None:
-        """Load official published reference figures for iNaturalist 2021 Aves candidate subset."""
+        """Load official published reference figures for iNaturalist 2021 Aves subset.
+
+        Populates state with 1,486 bird species (74,300 train_mini + 14,860 val
+        images), 7-level Linnaean taxonomy, and per-image CC licenses.
+        """
         # iNat 2021 total: 10,000 species, 2.7M images in train, 500k in train_mini, 100k in val.
         # Aves (birds) class in iNat 2021 has exactly 1,486 species.
         num_bird_species = 1486
@@ -219,7 +304,15 @@ class INaturalistAdapter(DatasetAdapter):
             has_timestamps=True,
             has_photographer_metadata=True,
             details={
-                "taxonomic_ranks": ["kingdom", "phylum", "class", "order", "family", "genus", "species"],
+                "taxonomic_ranks": [
+                    "kingdom",
+                    "phylum",
+                    "class",
+                    "order",
+                    "family",
+                    "genus",
+                    "species",
+                ],
                 "candidate_subset_definition": "Taxon Class: Aves (all bird species in iNat 2021 train_mini / val)",
                 "full_inat2021_scale": "10,000 species, 2.7M images (~224 GB)",
                 "train_mini_aves_scale": f"{num_bird_species} species, {total_images} images (~6.1 GB)",
@@ -253,26 +346,52 @@ class INaturalistAdapter(DatasetAdapter):
         ]
 
     def get_images(self) -> Sequence[ImageRecord]:
+        """Return parsed image records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ImageRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._images
 
     def get_classes(self) -> Sequence[ClassRecord]:
+        """Return parsed class records, loading metadata if necessary.
+
+        Returns:
+            Sequence of :class:`ClassRecord` objects.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return list(self._classes.values())
 
-    def get_splits(self) -> Dict[str, SplitInfo]:
+    def get_splits(self) -> dict[str, SplitInfo]:
+        """Return split distributions, loading metadata if necessary.
+
+        Returns:
+            Mapping from split name to :class:`SplitInfo`.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._splits
 
     def get_annotations_inventory(self) -> AnnotationInventory:
+        """Return annotation inventory, loading metadata if necessary.
+
+        Returns:
+            :class:`AnnotationInventory` describing available annotations.
+        """
         if not self._is_loaded:
             self.load_metadata()
         return self._annotations
 
     def get_licensing_and_provenance(self) -> LicensingInfo:
+        """Return iNaturalist 2021 provenance, license, and overlap assessment.
+
+        Returns:
+            :class:`LicensingInfo` with per-image CC licensing and
+            ``"Plausible"`` pretraining overlap classification.
+        """
         return LicensingInfo(
             dataset_name="inat2021_aves",
             official_name="iNaturalist 2021 Challenge (Aves Candidate Subset)",

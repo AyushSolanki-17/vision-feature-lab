@@ -1,4 +1,21 @@
-"""Data loading, adapters, and reconnaissance for vision feature lab."""
+"""Data loading, adapters, and reconnaissance for Vision Feature Lab.
+
+This package exposes dataset adapters for NABirds, Birdsnap, and
+iNaturalist 2021 (Aves candidate subset), along with reconnaissance
+utilities that produce standardized statistical profiles and reports.
+
+Example:
+    >>> from vision_feature_lab.data import NABirdsAdapter, DatasetAnalyzer
+    >>> adapter = NABirdsAdapter()
+    >>> analyzer = DatasetAnalyzer(adapter)
+    >>> profile = analyzer.analyze(max_inspect_images=100)
+
+Attributes:
+    DatasetAdapter: Abstract base class for all dataset adapters.
+    NABirdsAdapter: Adapter for the NABirds primary discovery dataset.
+    BirdsnapAdapter: Adapter for Birdsnap cross-dataset validation.
+    INaturalistAdapter: Adapter for iNaturalist 2021 candidate subsets.
+"""
 
 from vision_feature_lab.data.adapters import (
     AnnotationInventory,

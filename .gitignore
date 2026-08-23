@@ -223,6 +223,7 @@ __marimo__/
 /checkpoints/
 /artifacts/
 /outputs/
+/reports/
 *.tar.gz
 *.tar
 *.zip

@@ -1,15 +1,45 @@
-"""Statistical calculations for dataset profiles, class distributions, and image dimensions."""
+"""Statistical calculations for dataset profiles, class distributions, and image dimensions.
+
+This module computes order statistics, moments, and histogram bins for
+per-class image counts, image widths/heights, and aspect ratios. It is used
+by :class:`vision_feature_lab.data.reconnaissance.analyzer.DatasetAnalyzer`
+to populate :class:`ReconnaissanceProfile` fields and by reporting utilities
+to render comparison tables.
+
+Example:
+    >>> from vision_feature_lab.data.reconnaissance.statistics import compute_distribution_summary
+    >>> summary = compute_distribution_summary([24, 78, 87, 100, 625])
+    >>> summary.mean  # doctest: +SKIP
+    182.8
+"""
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any
 
 
 @dataclass
 class DistributionSummary:
-    """Statistical summary of a numerical metric distribution."""
+    """Statistical summary of a numerical metric distribution.
+
+    Attributes:
+        count: Number of observations.
+        min: Minimum value.
+        max: Maximum value.
+        mean: Arithmetic mean.
+        median: 50th percentile (linearly interpolated).
+        std: Sample standard deviation (Bessel's correction; 0 if n==1).
+        p25: 25th percentile.
+        p75: 75th percentile.
+        p90: 90th percentile.
+        p95: 95th percentile.
+        p99: 99th percentile.
+        histogram_bins: List of bin dicts with ``bin_start``, ``bin_end``,
+            ``count``, and ``percentage``.
+    """
 
     count: int = 0
     min: float = 0.0
@@ -22,14 +52,31 @@ class DistributionSummary:
     p90: float = 0.0
     p95: float = 0.0
     p99: float = 0.0
-    histogram_bins: List[Dict[str, Any]] = field(default_factory=list)
+    histogram_bins: list[dict[str, Any]] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
+        """Convert summary to a JSON-serializable dictionary.
+
+        Returns:
+            Dictionary representation produced via :func:`dataclasses.asdict`.
+        """
         return asdict(self)
 
 
 def _percentile(sorted_data: Sequence[float], percentile: float) -> float:
-    """Calculate percentile using linear interpolation between closest ranks."""
+    """Calculate percentile using linear interpolation between closest ranks.
+
+    Args:
+        sorted_data: Sorted sequence of numeric values.
+        percentile: Desired percentile in ``[0, 100]``.
+
+    Returns:
+        Interpolated percentile value. ``0.0`` if input is empty.
+
+    Example:
+        >>> _percentile([1, 2, 3, 4], 50)
+        2.5
+    """
     if not sorted_data:
         return 0.0
     if len(sorted_data) == 1:
@@ -52,13 +99,26 @@ def compute_distribution_summary(
 ) -> DistributionSummary:
     """Compute statistical distribution metrics.
 
+    Computes count, min/max, mean, sample std, percentiles (25/50/75/90/95/99),
+    and equal-width histogram bins.
+
     Args:
-        values: Sequence of numeric values.
-        num_bins: Number of histogram bins.
-        round_digits: Decimal places to round to.
+        values: Sequence of numeric values. ``None`` and ``NaN`` entries are
+            ignored and remaining values are coerced to ``float``.
+        num_bins: Number of equal-width histogram bins. If ``0`` or range is
+            zero, a single bin covering all observations is emitted.
+        round_digits: Decimal places to round summary statistics and bin edges.
 
     Returns:
-        DistributionSummary object.
+        :class:`DistributionSummary` populated with computed metrics. Returns
+        an empty summary (all zeros) if no valid values remain.
+
+    Example:
+        >>> summary = compute_distribution_summary([10, 20, 30], num_bins=2)
+        >>> summary.count
+        3
+        >>> summary.mean
+        20.0
     """
     if not values:
         return DistributionSummary()
@@ -86,7 +146,7 @@ def compute_distribution_summary(
     p99_val = _percentile(clean_vals, 99.0)
 
     # Compute histogram bins
-    bins: List[Dict[str, Any]] = []
+    bins: list[dict[str, Any]] = []
     if num_bins > 0 and max_val > min_val:
         bin_width = (max_val - min_val) / num_bins
         for i in range(num_bins):
@@ -97,19 +157,23 @@ def compute_distribution_summary(
                 count = sum(1 for x in clean_vals if bin_start <= x <= bin_end)
             else:
                 count = sum(1 for x in clean_vals if bin_start <= x < bin_end)
-            bins.append({
-                "bin_start": round(bin_start, round_digits),
-                "bin_end": round(bin_end, round_digits),
-                "count": count,
-                "percentage": round(count / n * 100.0, round_digits),
-            })
+            bins.append(
+                {
+                    "bin_start": round(bin_start, round_digits),
+                    "bin_end": round(bin_end, round_digits),
+                    "count": count,
+                    "percentage": round(count / n * 100.0, round_digits),
+                }
+            )
     elif n > 0:
-        bins.append({
-            "bin_start": round(min_val, round_digits),
-            "bin_end": round(max_val, round_digits),
-            "count": n,
-            "percentage": 100.0,
-        })
+        bins.append(
+            {
+                "bin_start": round(min_val, round_digits),
+                "bin_end": round(max_val, round_digits),
+                "count": n,
+                "percentage": 100.0,
+            }
+        )
 
     return DistributionSummary(
         count=n,

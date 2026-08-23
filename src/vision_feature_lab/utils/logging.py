@@ -1,34 +1,70 @@
-"""Structured logging utilities."""
+"""Structured logging utilities for Vision Feature Lab.
+
+This module provides a consistent logging configuration used across data
+ingestion, model loading, activation extraction, SAE training, and evaluation
+stages. It ensures timestamps, levels, and namespaced names are uniform and
+that log duplication is avoided when :func:`setup_logging` is called multiple
+times.
+
+Example:
+    >>> from vision_feature_lab.utils.logging import setup_logging, get_logger
+    >>> setup_logging(level="INFO")
+    >>> logger = get_logger("data.adapters.nabirds")
+    >>> logger.info("Loaded metadata")
+"""
 
 from __future__ import annotations
 
 import logging
 import sys
-from typing import Any, Optional
 
 
 class StructuredFormatter(logging.Formatter):
-    """Formatter providing consistent timestamps and clean output."""
+    """Formatter providing consistent timestamps and clean output.
 
-    DEFAULT_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
-    DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+    Uses a fixed timestamp format and a single-line layout that includes the
+    log level, logger name, and message. Suitable for both console and file
+    handlers.
 
-    def __init__(self, fmt: Optional[str] = None, datefmt: Optional[str] = None) -> None:
+    Attributes:
+        DEFAULT_FORMAT: Default log line format string.
+        DATE_FORMAT: Default date formatting string.
+    """
+
+    DEFAULT_FORMAT: str = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+    DATE_FORMAT: str = "%Y-%m-%d %H:%M:%S"
+
+    def __init__(self, fmt: str | None = None, datefmt: str | None = None) -> None:
+        """Initialize the formatter.
+
+        Args:
+            fmt: Log format string. Defaults to :attr:`DEFAULT_FORMAT`.
+            datefmt: Date format string. Defaults to :attr:`DATE_FORMAT`.
+        """
         super().__init__(fmt or self.DEFAULT_FORMAT, datefmt or self.DATE_FORMAT)
 
 
 def setup_logging(
     level: str | int = logging.INFO,
-    log_file: Optional[str] = None,
+    log_file: str | None = None,
 ) -> logging.Logger:
     """Set up root and package logging configuration.
 
+    Configures the ``vision_feature_lab`` namespace logger with a stream
+    handler (stdout) and an optional file handler. Re-invoking this function
+    does not add duplicate handlers.
+
     Args:
-        level: Logging level (e.g. "INFO", "DEBUG", logging.INFO).
-        log_file: Optional path to output log file.
+        level: Logging level as string (e.g. ``"INFO"``, ``"DEBUG"``) or
+            integer constant (e.g. ``logging.INFO``).
+        log_file: Optional path to a file where logs should also be appended.
+            If ``None``, only the console handler is configured.
 
     Returns:
-        Root logger for vision_feature_lab.
+        The configured ``vision_feature_lab`` logger instance.
+
+    Example:
+        >>> setup_logging(level="DEBUG", log_file="outputs/run.log")
     """
     if isinstance(level, str):
         level_val = getattr(logging, level.upper(), logging.INFO)
@@ -38,7 +74,7 @@ def setup_logging(
     logger = logging.getLogger("vision_feature_lab")
     logger.setLevel(level_val)
 
-    # Avoid duplicate handlers
+    # Avoid duplicate handlers on repeated calls.
     if not logger.handlers:
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setLevel(level_val)
@@ -55,7 +91,24 @@ def setup_logging(
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Get a named logger child of the vision_feature_lab namespace."""
+    """Get a named logger child of the ``vision_feature_lab`` namespace.
+
+    Ensures that short names are automatically prefixed with
+    ``vision_feature_lab.`` so that hierarchy and filtering remain
+    consistent.
+
+    Args:
+        name: Logger name, either fully qualified (e.g.
+            ``"vision_feature_lab.data.adapters"``) or short (e.g.
+            ``"data.adapters"``).
+
+    Returns:
+        Configured :class:`logging.Logger` instance.
+
+    Example:
+        >>> logger = get_logger("models.dinov3")
+        >>> logger.warning("Falling back to curated reference")
+    """
     if not name.startswith("vision_feature_lab.") and name != "vision_feature_lab":
         name = f"vision_feature_lab.{name}"
     return logging.getLogger(name)

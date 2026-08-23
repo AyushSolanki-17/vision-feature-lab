@@ -1,17 +1,36 @@
-"""CLI entry point and orchestrator for dataset reconnaissance."""
+"""CLI entry point and orchestrator for dataset reconnaissance.
+
+This module ties together dataset adapters, :class:`DatasetAnalyzer`, and
+reporting to produce all Milestone 0 (Dataset Reconnaissance) artifacts. It
+exposes both a programmatic :func:`run_reconnaissance` function and a CLI
+via :func:`main` (registered as the ``dataset-recon`` entry point).
+
+Example:
+    >>> from vision_feature_lab.data.reconnaissance.runner import run_reconnaissance
+    >>> profiles = run_reconnaissance(dataset_name="compare", output_dir="/tmp/out")  # doctest: +SKIP
+    >>> len(profiles)  # doctest: +SKIP
+    3
+
+    CLI:
+        $ dataset-recon --dataset compare --output-dir reports/reconnaissance
+"""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
-from typing import List, Optional
 
 from vision_feature_lab.data.adapters.birdsnap import BirdsnapAdapter
 from vision_feature_lab.data.adapters.inat2021 import INaturalistAdapter
 from vision_feature_lab.data.adapters.nabirds import NABirdsAdapter
-from vision_feature_lab.data.reconnaissance.analyzer import DatasetAnalyzer, ReconnaissanceProfile
-from vision_feature_lab.data.reconnaissance.reporting import export_reconnaissance_artifacts
+from vision_feature_lab.data.reconnaissance.analyzer import (
+    DatasetAnalyzer,
+    ReconnaissanceProfile,
+)
+from vision_feature_lab.data.reconnaissance.reporting import (
+    export_reconnaissance_artifacts,
+)
 from vision_feature_lab.utils.io import load_yaml
 from vision_feature_lab.utils.logging import get_logger, setup_logging
 from vision_feature_lab.utils.seeds import set_seed
@@ -21,24 +40,53 @@ logger = get_logger("data.reconnaissance.runner")
 
 def run_reconnaissance(
     dataset_name: str = "compare",
-    config_path: Optional[str | Path] = None,
-    data_dir: Optional[str | Path] = None,
+    config_path: str | Path | None = None,
+    data_dir: str | Path | None = None,
     output_dir: str | Path = "reports/reconnaissance",
-    max_inspect_images: Optional[int] = 500,
+    max_inspect_images: int | None = 500,
     seed: int = 42,
-) -> List[ReconnaissanceProfile]:
+) -> list[ReconnaissanceProfile]:
     """Execute reconnaissance on selected candidate dataset(s).
 
+    Instantiates the appropriate :class:`DatasetAdapter` and
+    :class:`DatasetAnalyzer` for the requested dataset(s), computes
+    :class:`ReconnaissanceProfile` objects, and persists JSON/CSV/Markdown
+    artifacts to ``output_dir``.
+
+    Configuration is resolved with precedence: YAML ``config_path`` overrides
+    explicit arguments, which in turn override defaults. CLI arguments are
+    typically passed directly; YAML is useful for reproducible batch runs.
+
     Args:
-        dataset_name: 'nabirds', 'birdsnap', 'inat2021', or 'compare'/'all'.
-        config_path: Optional YAML config path.
-        data_dir: Optional local dataset directory path.
+        dataset_name: Which dataset(s) to analyze. ``"nabirds"``,
+            ``"birdsnap"``, ``"inat2021"``/``"inat2021_aves"`` for single
+            datasets, or ``"compare"``/``"all"`` for the full comparative
+            matrix (default ``"compare"``).
+        config_path: Optional path to a YAML config file. Recognized keys:
+            ``dataset``, ``data_dir``, ``output_dir``, ``max_inspect_images``,
+            ``taxon_filter_class``, ``max_species``, ``images_per_species``.
+        data_dir: Optional local dataset directory or annotation-file path.
+            For NABirds/Birdsnap this is a folder; for iNaturalist it is a
+            COCO JSON file.
         output_dir: Output directory for reports and artifacts.
-        max_inspect_images: Maximum local image files to inspect on disk.
-        seed: Random seed.
+        max_inspect_images: Maximum local image files to inspect on disk per
+            dataset. ``None`` means no limit.
+        seed: Random seed set via :func:`vision_feature_lab.utils.seeds.set_seed`
+            for deterministic ordering.
 
     Returns:
-        List of generated ReconnaissanceProfiles.
+        List of generated :class:`ReconnaissanceProfile` objects (one per
+        dataset analyzed).
+
+    Raises:
+        ValueError: If ``dataset_name`` is not a recognized value.
+        FileNotFoundError: If ``config_path`` is provided but does not exist
+            (raised by :func:`load_yaml`).
+
+    Example:
+        >>> profiles = run_reconnaissance(dataset_name="nabirds", output_dir="/tmp/nabirds")  # doctest: +SKIP
+        >>> profiles[0].total_images  # doctest: +SKIP
+        48562
     """
     set_seed(seed)
     cfg = load_yaml(config_path) if config_path else {}
@@ -48,19 +96,29 @@ def run_reconnaissance(
     out_dir = cfg.get("output_dir", output_dir)
     max_imgs = cfg.get("max_inspect_images", max_inspect_images)
 
-    profiles: List[ReconnaissanceProfile] = []
+    profiles: list[ReconnaissanceProfile] = []
 
     if target in ("compare", "all"):
-        logger.info("Executing comparative reconnaissance across all candidate datasets (NABirds, Birdsnap, iNat2021 Aves)...")
+        logger.info(
+            "Executing comparative reconnaissance across all candidate datasets (NABirds, Birdsnap, iNat2021 Aves)..."
+        )
 
         # 1. NABirds
         nabirds_adapter = NABirdsAdapter(root_dir=target_data_dir if target == "nabirds" else None)
-        nabirds_analyzer = DatasetAnalyzer(nabirds_adapter, local_image_dir=target_data_dir if target == "nabirds" else None)
+        nabirds_analyzer = DatasetAnalyzer(
+            nabirds_adapter,
+            local_image_dir=target_data_dir if target == "nabirds" else None,
+        )
         profiles.append(nabirds_analyzer.analyze(max_inspect_images=max_imgs))
 
         # 2. Birdsnap
-        birdsnap_adapter = BirdsnapAdapter(root_dir=target_data_dir if target == "birdsnap" else None)
-        birdsnap_analyzer = DatasetAnalyzer(birdsnap_adapter, local_image_dir=target_data_dir if target == "birdsnap" else None)
+        birdsnap_adapter = BirdsnapAdapter(
+            root_dir=target_data_dir if target == "birdsnap" else None
+        )
+        birdsnap_analyzer = DatasetAnalyzer(
+            birdsnap_adapter,
+            local_image_dir=target_data_dir if target == "birdsnap" else None,
+        )
         profiles.append(birdsnap_analyzer.analyze(max_inspect_images=max_imgs))
 
         # 3. iNaturalist 2021 (Aves Subset)
@@ -93,7 +151,9 @@ def run_reconnaissance(
         profiles.append(analyzer.analyze(max_inspect_images=max_imgs))
 
     else:
-        raise ValueError(f"Unknown dataset '{target}'. Choose from 'nabirds', 'birdsnap', 'inat2021', or 'compare'.")
+        raise ValueError(
+            f"Unknown dataset '{target}'. Choose from 'nabirds', 'birdsnap', 'inat2021', or 'compare'."
+        )
 
     # Export machine-readable artifacts and reports
     artifacts = export_reconnaissance_artifacts(profiles, out_dir)
@@ -102,7 +162,22 @@ def run_reconnaissance(
 
 
 def main() -> None:
-    """CLI main entry point."""
+    """CLI main entry point for ``dataset-recon``.
+
+    Parses command-line arguments via :mod:`argparse`, configures logging,
+    and delegates to :func:`run_reconnaissance`. Exits with status 1 on
+    failure.
+
+    CLI Args:
+        --dataset: Candidate dataset to evaluate (choices: nabirds, birdsnap,
+            inat2021, compare, all).
+        --config: Path to YAML configuration file.
+        --data-dir: Optional path to local dataset folder or annotation file.
+        --output-dir: Directory for JSON/CSV/Markdown reports.
+        --inspect-images: Max local images to inspect on disk.
+        --seed: Random seed for reproducibility.
+        --log-level: Logging verbosity (DEBUG, INFO, WARNING, ERROR).
+    """
     parser = argparse.ArgumentParser(
         description="Vision Feature Lab — Dataset Reconnaissance Utility (Milestone 0)"
     )

@@ -1,4 +1,22 @@
-"""Pure-Python image header parsing and corruption/duplicate inspection."""
+"""Pure-Python image header parsing and corruption/duplicate inspection.
+
+This module inspects local image files without third-party dependencies (Pillow,
+OpenCV) by parsing raw header bytes for JPEG, PNG, GIF, BMP, and WebP. It
+reports format, dimensions, aspect ratio, file size, MD5 hash, and readability
+status, and supports batch directory scanning with duplicate detection via
+content hashing.
+
+This is used by :class:`vision_feature_lab.data.reconnaissance.analyzer.DatasetAnalyzer`
+when a local image directory is available to validate readability and measure
+dimension distributions.
+
+Example:
+    >>> from pathlib import Path
+    >>> from vision_feature_lab.data.reconnaissance.image_inspector import inspect_image_file
+    >>> result = inspect_image_file(Path("image.jpg"))  # doctest: +SKIP
+    >>> result.is_readable  # doctest: +SKIP
+    True
+"""
 
 from __future__ import annotations
 
@@ -7,7 +25,6 @@ import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
 
 from vision_feature_lab.utils.logging import get_logger
 
@@ -16,30 +33,53 @@ logger = get_logger("data.reconnaissance.image_inspector")
 
 @dataclass
 class ImageInspectionResult:
-    """Result of inspecting an image file."""
+    """Result of inspecting a single image file.
+
+    Attributes:
+        path: String path that was inspected.
+        is_readable: Whether the file was successfully parsed as a valid image.
+        is_corrupt: Whether the file is considered corrupt/unreadable.
+        format: Detected image format (e.g. ``"JPEG"``, ``"PNG"``) if readable.
+        width: Decoded image width in pixels, if readable.
+        height: Decoded image height in pixels, if readable.
+        aspect_ratio: ``width / height`` rounded to 4 decimals, if readable.
+        file_size_bytes: File size in bytes.
+        md5_hash: Hex MD5 hash of file contents, if computed.
+        error_message: Human-readable error description, if corrupt.
+    """
 
     path: str
     is_readable: bool
     is_corrupt: bool
-    format: Optional[str] = None
-    width: Optional[int] = None
-    height: Optional[int] = None
-    aspect_ratio: Optional[float] = None
+    format: str | None = None
+    width: int | None = None
+    height: int | None = None
+    aspect_ratio: float | None = None
     file_size_bytes: int = 0
-    md5_hash: Optional[str] = None
-    error_message: Optional[str] = None
+    md5_hash: str | None = None
+    error_message: str | None = None
 
 
-def parse_image_dimensions(path: Path) -> Tuple[Optional[str], Optional[int], Optional[int]]:
+def parse_image_dimensions(
+    path: Path,
+) -> tuple[str | None, int | None, int | None]:
     """Parse image format, width, and height directly from file header bytes.
 
     Supports JPEG, PNG, GIF, BMP, and WebP without third-party dependencies.
+    JPEG parsing scans for SOF (Start-of-Frame) markers to extract dimensions.
 
     Args:
-        path: Path to image file.
+        path: Path to the image file.
 
     Returns:
-        Tuple of (format_str, width, height) or (None, None, None) on failure.
+        Tuple of ``(format_str, width, height)`` where ``format_str`` is one
+        of ``"JPEG"``, ``"PNG"``, ``"GIF"``, ``"BMP"``, ``"WEBP"``. Returns
+        ``(None, None, None)`` on failure or unsupported format.
+
+    Example:
+        >>> from pathlib import Path
+        >>> parse_image_dimensions(Path("photo.png"))  # doctest: +SKIP
+        ('PNG', 800, 600)
     """
     try:
         with open(path, "rb") as f:
@@ -89,15 +129,13 @@ def parse_image_dimensions(path: Path) -> Tuple[Optional[str], Optional[int], Op
                         w = 1 + (((b1 & 0x3F) << 8) | b0)
                         h = 1 + (((b3 & 0xF) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
                         return "WEBP", w, h
-                elif chunk_header.startswith(b"VP8X"):
-                    # Extended VP8X
-                    if len(chunk_header) >= 16:
-                        # 24-bit width - 1, 24-bit height - 1 at byte 12
-                        w_bytes = chunk_header[12:15] + b"\x00"
-                        h_bytes = chunk_header[15:18] + b"\x00"
-                        w = 1 + struct.unpack("<I", w_bytes)[0]
-                        h = 1 + struct.unpack("<I", h_bytes)[0]
-                        return "WEBP", w, h
+                elif chunk_header.startswith(b"VP8X") and len(chunk_header) >= 16:
+                    # Extended VP8X: 24-bit width-1, 24-bit height-1 at byte 12
+                    w_bytes = chunk_header[12:15] + b"\x00"
+                    h_bytes = chunk_header[15:18] + b"\x00"
+                    w = 1 + struct.unpack("<I", w_bytes)[0]
+                    h = 1 + struct.unpack("<I", h_bytes)[0]
+                    return "WEBP", w, h
 
             # 5. JPEG
             if header.startswith(b"\xff\xd8"):
@@ -130,10 +168,19 @@ def parse_image_dimensions(path: Path) -> Tuple[Optional[str], Optional[int], Op
 
                     # SOF markers: SOF0 (C0) to SOF3 (C3), SOF5 (C5) to SOF7 (C7), SOF9 (C9) to SOF11 (CB), SOF13 (CD) to SOF15 (CF)
                     if marker in (
-                        0xC0, 0xC1, 0xC2, 0xC3,
-                        0xC5, 0xC6, 0xC7,
-                        0xC9, 0xCA, 0xCB,
-                        0xCD, 0xCE, 0xCF,
+                        0xC0,
+                        0xC1,
+                        0xC2,
+                        0xC3,
+                        0xC5,
+                        0xC6,
+                        0xC7,
+                        0xC9,
+                        0xCA,
+                        0xCB,
+                        0xCD,
+                        0xCE,
+                        0xCF,
                     ):
                         sof_data = f.read(5)
                         if len(sof_data) == 5:
@@ -152,12 +199,24 @@ def parse_image_dimensions(path: Path) -> Tuple[Optional[str], Optional[int], Op
 def inspect_image_file(file_path: Path, compute_hash: bool = True) -> ImageInspectionResult:
     """Inspect a single image file for validity, dimensions, and MD5 hash.
 
+    Checks existence, non-zero size, header parseability, and positive
+    dimensions. Optionally computes an MD5 checksum for duplicate detection.
+
     Args:
-        file_path: Path to image file.
-        compute_hash: Whether to compute MD5 checksum.
+        file_path: Path to the image file to inspect.
+        compute_hash: Whether to compute an MD5 checksum of the file contents.
+            Disable for faster batch scans when duplicate detection is not
+            needed.
 
     Returns:
-        ImageInspectionResult object.
+        :class:`ImageInspectionResult` describing readability, format,
+        dimensions, and any error.
+
+    Example:
+        >>> from pathlib import Path
+        >>> res = inspect_image_file(Path("missing.jpg"))  # doctest: +SKIP
+        >>> res.is_corrupt  # doctest: +SKIP
+        True
     """
     if not file_path.exists():
         return ImageInspectionResult(
@@ -221,19 +280,32 @@ def inspect_image_file(file_path: Path, compute_hash: bool = True) -> ImageInspe
 
 def inspect_image_directory(
     image_dir: Path,
-    max_images: Optional[int] = None,
-) -> Dict[str, Any]:
+    max_images: int | None = None,
+) -> dict[str, object]:
     """Scan and profile a directory of images.
 
+    Recursively walks ``image_dir`` for files with image extensions and
+    inspects each via :func:`inspect_image_file`. Tracks readable vs corrupt
+    counts and duplicate count via MD5 hash equality.
+
     Args:
-        image_dir: Directory containing images.
-        max_images: Optional limit on number of images to inspect.
+        image_dir: Directory containing images (searched recursively).
+        max_images: Optional limit on number of images to inspect. Useful
+            to bound runtime during reconnaissance.
 
     Returns:
-        Dictionary with inspection metrics (readable_count, corrupt_count, duplicates, dimensions).
+        Dictionary with keys ``total_inspected`` (int), ``readable_count``
+        (int), ``corrupt_count`` (int), ``duplicate_count`` (int), and
+        ``results`` (list of :class:`ImageInspectionResult`).
+
+    Example:
+        >>> from pathlib import Path
+        >>> stats = inspect_image_directory(Path("/data/nabirds/images"), max_images=100)  # doctest: +SKIP
+        >>> stats["readable_count"]  # doctest: +SKIP
+        98
     """
     valid_extensions = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
-    image_paths: List[Path] = []
+    image_paths: list[Path] = []
 
     for root, _, files in os.walk(image_dir):
         for f in files:
@@ -254,8 +326,8 @@ def inspect_image_directory(
             "results": [],
         }
 
-    results: List[ImageInspectionResult] = []
-    seen_hashes: Set[str] = set()
+    results: list[ImageInspectionResult] = []
+    seen_hashes: set[str] = set()
     duplicate_count = 0
     readable_count = 0
     corrupt_count = 0
