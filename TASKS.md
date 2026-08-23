@@ -32,7 +32,7 @@
 - [x] **1.5** Add basic logging
 - [x] **1.6** Add configuration system
 - [x] **1.7** Add `.gitignore`
-- [ ] **1.8** Add minimal CI/testing workflow
+- [x] **1.8** Add minimal CI/testing workflow
 - [x] **1.9** Write first smoke test
 - [x] **1.10** Verify clean install + tests
 
@@ -87,17 +87,17 @@ reproducible split
 
 **Important research stage.**
 
-- [ ] **3.1** Implement DINOv3 model loader
-- [ ] **3.2** Download/load exact DINOv3-B/16 weights
-- [ ] **3.3** Run one image through DINOv3
-- [ ] **3.4** Inspect CLS representation
-- [ ] **3.5** Inspect patch representations
-- [ ] **3.6** Inspect register/storage tokens
-- [ ] **3.7** Inspect candidate intermediate layers
-- [ ] **3.8** Measure representation shapes/statistics
-- [ ] **3.9** Compare candidate representations
-- [ ] **3.10** Decide representation for Experiment 001
-- [ ] **3.11** Create representation decision record
+- [x] **3.1** Implement DINOv3 model loader
+- [x] **3.2** Download/load exact DINOv3-B/16 weights
+- [x] **3.3** Run one image through DINOv3
+- [x] **3.4** Inspect CLS representation
+- [x] **3.5** Inspect patch representations
+- [x] **3.6** Inspect register/storage tokens
+- [x] **3.7** Inspect candidate intermediate layers
+- [x] **3.8** Measure representation shapes/statistics
+- [x] **3.9** Compare candidate representations
+- [x] **3.10** Decide representation for Experiment 001
+- [x] **3.11** Create representation decision record
 
 **Output:**
 

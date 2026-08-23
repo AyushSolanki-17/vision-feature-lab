@@ -1,0 +1,29 @@
+# Experiment 001 — Representation selection (Phase 3 output)
+# Locked after representation reconnaissance; do not edit without decision record.
+model:
+  name: "DINOv3 ViT-B/16"
+  variant: "vitb16"
+  weights: "facebook/dinov3-vitb16"
+  frozen: true
+  load_mode: "auto"  # auto | force_dummy (CI/offline)
+
+representation:
+  type: "patch_tokens"
+  layer: 11  # final transformer block (0-indexed); use "final" for non-layer-specific
+  token_selection: "all_patches"  # all_patches | random_subset
+  normalization: "none"  # none | l2 | layernorm
+  input_resolution: 224
+  patch_size: 16
+  embed_dim: 768
+  intermediate_layers_profiled: [3, 7, 11]
+
+selection:
+  method: "representation_reconnaissance"
+  rationale: "Patch tokens (196 tokens/image @ 224px) provide dense spatial structure for SAE discovery vs single CLS token. Final-layer patches maximize feature diversity while register tokens are excluded for Experiment 001."
+  decision_record: "docs/decisions/0003-representation-selection.md"
+  artifacts_dir: "reports/representation"
+
+provenance:
+  experiment_id: "exp_001"
+  git_commit: null
+  created: null
