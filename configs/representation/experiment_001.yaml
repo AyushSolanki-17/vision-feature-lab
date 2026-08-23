@@ -5,7 +5,7 @@ model:
   variant: "vitb16"
   weights: "facebook/dinov3-vitb16"
   frozen: true
-  load_mode: "auto"  # auto | force_dummy (CI/offline)
+  load_mode: "kaggle_only"  # kaggle_only — no local/CI download
 
 representation:
   type: "patch_tokens"

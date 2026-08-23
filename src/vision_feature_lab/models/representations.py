@@ -1,24 +1,20 @@
 """Representation extraction and reconnaissance for DINOv3 ViT-B/16.
 
-This module implements tasks 3.4-3.9:
+This module implements tasks 3.4-3.9 for the **real** Kaggle backbone:
 
 * Enumerates candidate representations (CLS, patch tokens, register tokens,
   intermediate layers).
-* Extracts tensors from a model (real or :class:`DummyDINOv3`) via a uniform
-  dict interface or forward hooks.
+* Extracts tensors via a uniform dict interface or forward hooks.
 * Computes per-representation shape/dtype/device/statistics (mean, std, NaN/Inf).
 * Compares candidates to inform the representation selection decision.
 
-The frozen backbone is never mutated; extraction is read-only.
+The frozen backbone is never mutated; extraction is read-only. Local/CI
+does not execute this path (Kaggle-only per no-download policy).
 
-Example:
-    >>> from vision_feature_lab.models import load_dinov3, inspect_representations
-    >>> model, info = load_dinov3(variant="vitb16", force_dummy=True)  # doctest: +SKIP
-    >>> import numpy as np
-    >>> dummy_batch = np.zeros((2, 3, 224, 224), dtype="float32")  # doctest: +SKIP
-    >>> profiles = inspect_representations(model, dummy_batch)  # doctest: +SKIP
-    >>> profiles[0].name  # doctest: +SKIP
-    'cls'
+Example (Kaggle only):
+    >>> from vision_feature_lab.models import load_dinov3, inspect_representations  # doctest: +SKIP
+    >>> model, info = load_dinov3(variant="vitb16")  # doctest: +SKIP
+    >>> profiles = inspect_representations(model, real_batch)  # doctest: +SKIP
 """
 
 from __future__ import annotations
@@ -347,15 +343,11 @@ def extract_representations(
 ) -> dict[str, Any]:
     """Extract candidate representation tensors from a model forward.
 
-    This function provides a uniform interface over both the real DINOv3 model
-    (which may require hooks for intermediate layers) and the dummy model
-    (which returns a dict directly). When the model is callable and returns a
-    dict, that dict is used directly; otherwise a single forward is attempted
-    and tensors are collected via attribute inspection.
+    Expects the model to return a dict of tensors (Kaggle DINOv3 path) or a
+    single tensor; dict is used directly, otherwise wrapped as ``all_tokens``.
 
     Args:
-        model: DINOv3 model or :class:`DummyDINOv3`. Must be callable with
-            ``batch`` as argument.
+        model: Real DINOv3 model callable with ``batch``.
         batch: Input batch tensor/array of shape ``(B, C, H, W)``.
         config: Optional :class:`RepresentationConfig` controlling which
             tensors to retain. If ``None``, all available tensors are returned.
@@ -365,17 +357,13 @@ def extract_representations(
         contains ``cls`` and ``patch_tokens`` when available.
 
     Example:
-        >>> from vision_feature_lab.models.loader import DummyDINOv3
-        >>> import numpy as np
-        >>> model = DummyDINOv3()  # doctest: +SKIP
-        >>> batch = np.zeros((1, 3, 224, 224), dtype="float32")  # doctest: +SKIP
         >>> reps = extract_representations(model, batch)  # doctest: +SKIP
         >>> "cls" in reps  # doctest: +SKIP
         True
     """
     config = config or RepresentationConfig()
 
-    # Dummy/real unified: call model and inspect returned dict
+    # Unified: call model and inspect returned dict
     try:
         out = model(batch)  # type: ignore
     except Exception as e:
@@ -417,7 +405,7 @@ def inspect_representations(
     """Run extraction and compute diagnostic profiles for all candidates.
 
     Args:
-        model: DINOv3 model or :class:`DummyDINOv3`.
+        model: Real DINOv3 model callable with ``batch``.
         batch: Input batch ``(B, C, H, W)``.
         config: Optional :class:`RepresentationConfig`.
 

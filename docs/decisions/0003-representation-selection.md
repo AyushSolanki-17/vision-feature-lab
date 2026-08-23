@@ -32,28 +32,26 @@ configuration.
 
 ---
 
-## 2. Reconnaissance Method (Tasks 3.1–3.9)
+## 2. Reconnaissance Method (Tasks 3.1–3.9) — Kaggle-only
 
-Using `vision_feature_lab.models` (force_dummy-capable for CI/offline):
+No dummy is used. `vision_feature_lab.models` is Kaggle-only by policy
+(local/CI never downloads; `load_dinov3` raises outside Kaggle).
 
 1. **Loader (3.1–3.3):** `load_dinov3(variant="vitb16", weights="facebook/dinov3-vitb16")`
-   with frozen parameters, provenance in `DINOv3LoadInfo`. Dummy fallback mimics
-   exact shapes `(B,1,768)`, `(B,196,768)`, `(B,4,768)`, `(B,201,768)` plus
-   `layer_{i}_patch` for `i ∈ [0..11]`.
+   on Kaggle 2×T4, frozen per AGENTS.md §5.1, provenance in `DINOv3LoadInfo`
+   (no dummy, real shapes `(B,1,768)`, `(B,196,768)`, `(B,4,768)`, etc.).
 
-2. **Extraction (3.4–3.7):** Single dummy batch `(2,3,224,224)` through backbone;
-   all candidates collected via dict return (dummy) or hook path (real).
+2. **Extraction (3.4–3.7):** Single real batch through the frozen backbone;
+   candidates collected via dict return / hooks.
 
 3. **Profiling (3.8):** Per-representation stats — shape, dtype, device, mean,
    std, min/max, NaN/Inf, mean|abs| — via `representation_stats()` and
    `inspect_representations()`.
 
 4. **Comparison (3.9):** `compare_representations()` tabulates matrices, checks
-   health (no NaN/Inf, non-zero variance), and recommends via heuristic:
-   prefer `patch_tokens` when healthy due to spatial density and information
-   content (`std` proxy).
+   health and recommends `patch_tokens` for spatial density.
 
-Artifacts emitted to `reports/representation/`:
+Artifacts emitted to `reports/representation/` on Kaggle:
 
 - `representation_profiles.json`
 - `representation_comparison.csv`
@@ -61,12 +59,10 @@ Artifacts emitted to `reports/representation/`:
 - `dinov3_load_info.json`
 - `representation_reconnaissance_report.md`
 
-Reproduced via:
+Reproduced on Kaggle via:
 
 ```bash
-representation-recon --variant vitb16 --output-dir reports/representation --force-dummy
-# or with real weights:
-representation-recon --variant vitb16 --weights facebook/dinov3-vitb16
+representation-recon --variant vitb16 --output-dir reports/representation
 ```
 
 ---
@@ -158,14 +154,15 @@ does not preclude comparison in Experiment 002.
 
 ```bash
 git log --oneline | head
-python -m vision_feature_lab.models.runner --force-dummy --output-dir reports/representation
+# Kaggle only:
+representation-recon --variant vitb16 --output-dir reports/representation
 cat reports/representation/representation_selection.json
 cat configs/representation/experiment_001.yaml
 ```
 
 - Package: `vision_feature_lab==0.1.0`
-- Seeds: 42 (deterministic dummy tensors)
-- Device: CPU dummy (real run logs CUDA/T4 provenance in `dinov3_load_info.json`)
+- Seeds: 42
+- Device: Kaggle 2×T4 (logs CUDA provenance in `dinov3_load_info.json`); local/CI skips
 
 ---
 
