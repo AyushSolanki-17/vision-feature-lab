@@ -1,0 +1,8 @@
+dataset: "inat2021"
+data_dir: null
+output_dir: "reports/reconnaissance"
+taxon_filter_class: "Aves"
+max_species: null
+images_per_species: 50
+max_inspect_images: 500
+seed: 42

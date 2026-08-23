@@ -1,0 +1,5 @@
+dataset: "nabirds"
+data_dir: null
+output_dir: "reports/reconnaissance"
+max_inspect_images: 500
+seed: 42
