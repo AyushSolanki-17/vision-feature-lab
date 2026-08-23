@@ -73,20 +73,45 @@ You should see **6 profiles** (CLS, patch, register, 3 intermediate layers) with
 
 ### 4.1 — Kaggle notebook setup (first cells)
 
+> **Fix for `ModuleNotFoundError: No module named 'vision_feature_lab'`:** Kaggle kernels need the repo on `sys.path` after an editable install. Use the robust snippet below (clone → `pip install -q -e .` → `sys.path.insert(0, "src")`).
+
 ```python
 # Cell 1 — clone and install (GitHub is source of truth)
-!git clone https://github.com/anomalyco/vision-feature-lab.git
-%cd vision-feature-lab
-!pip install -q -e ".[dev]"
-!pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cu121  # Kaggle usually has it
-# transformers only if you want HF fallback; torch.hub is primary
+import os, sys, pathlib
 
-# Cell 2 — verify Kaggle detection
-import os
+REPO = pathlib.Path("/kaggle/working/vision-feature-lab")
+if REPO.exists():
+    # Re-run: update instead of failing
+    %cd /kaggle/working/vision-feature-lab
+    !git pull --ff-only
+else:
+    !git clone https://github.com/anomalyco/vision-feature-lab.git /kaggle/working/vision-feature-lab
+    %cd /kaggle/working/vision-feature-lab
+
+# Kaggle already has torch; only install the project (no dev overhead)
+!pip install -q -e "."
+
+# Editable installs need src on path in Kaggle kernels — add both
+REPO = pathlib.Path("/kaggle/working/vision-feature-lab")
+sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(REPO))
+
+# Verify install
+import vision_feature_lab
+print("vision_feature_lab:", vision_feature_lab.__file__)
 print("KAGGLE:", os.environ.get("KAGGLE_KERNEL_RUN_TYPE"), os.path.exists("/kaggle"))
 from vision_feature_lab.models.loader import _is_kaggle
 print("_is_kaggle():", _is_kaggle())
 # should print True on Kaggle, False locally
+```
+
+If you still see `ModuleNotFoundError`, restart the kernel (Kaggle: `Session` → `Restart`) and re-run Cell 1, or fallback:
+
+```python
+# Fallback without pip install (pure path hack, works for pure-Python phases)
+import sys
+sys.path.insert(0, "/kaggle/working/vision-feature-lab/src")
+import vision_feature_lab
 ```
 
 ### 4.2 — Run the recon
@@ -208,8 +233,9 @@ If `std` is 0 or NaN, or shapes are off, stop and debug loader/device — do not
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `ModuleNotFoundError: No module named 'vision_feature_lab'` | Kaggle kernel didn't pick up editable install | Use Cell 1 snippet with `sys.path.insert(0, "src")`, then `import vision_feature_lab`; if persists, `Session` → `Restart` and re-run Cell 1. Fallback: `sys.path.insert(0, "/kaggle/working/vision-feature-lab/src")` |
 | `RuntimeError: Kaggle-only` locally | Expected | Run on Kaggle; local skip is intentional |
-| `torch.hub load failed` on Kaggle | No internet or hub cache miss | Try `transformers` fallback (`facebook/dinov3-vitb16`), enable internet in Kaggle Settings |
+| `torch.hub load failed` on Kaggle | No internet or hub cache miss | Enable internet in Kaggle `Settings` → `Internet: On`; fallback `transformers` (`facebook/dinov3-vitb16`) |
 | `has_nan=True` | Mixed precision / corrupt checkpoint | Check `dtype`/device, retry load |
 | `shape (2, 197, 768)` not 196 | Wrong `patch_size`/`resolution` | Use `patch_size 16`, `resolution 224` for vitb16 |
 | `std == 0` | Model not in eval / frozen | Ensure `model.eval()` and `freeze=True` |
@@ -230,8 +256,14 @@ Only after Kaggle confirms healthy `patch_tokens` should Phase 4 start — per A
 ## 9 — One-Command Kaggle Repro
 
 ```bash
-git clone https://github.com/anomalyco/vision-feature-lab.git && cd vision-feature-lab
-pip install -q -e ".[dev]"
+# In a Kaggle Code cell (bash):
+git clone https://github.com/anomalyco/vision-feature-lab.git /kaggle/working/vision-feature-lab
+cd /kaggle/working/vision-feature-lab
+pip install -q -e .
+# Then in Python cell before imports:
+import sys; sys.path.insert(0, "/kaggle/working/vision-feature-lab/src")
+
+# Run recon
 representation-recon --variant vitb16 --output-dir reports/representation
 cat reports/representation/representation_selection.json
 cat configs/representation/experiment_001.yaml
